@@ -1,0 +1,13 @@
+# Agent build artifacts
+infra/.aws-sam/
+.bedrock_agentcore/
+__pycache__/
+*.pyc
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# OS
+.DS_Store
