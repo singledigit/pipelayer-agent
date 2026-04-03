@@ -47,7 +47,7 @@ sequenceDiagram
     WH--)WK: async invoke
     WK->>AC: invoke_agent_runtime (same session)
     C->>C: merge to main → clean up preview
-    AC->>T: "Pushed to production — may take 10 min for Amplify"
+    AC->>T: "Pushed to production — changes deploying, may take a few minutes"
 ```
 
 ## Project Structure

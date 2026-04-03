@@ -75,8 +75,8 @@ WORKFLOW:
    cd {workspace} && git checkout main && git pull origin main && git merge {user_branch} --no-edit
    git push origin main && git checkout {user_branch}
 9. Clean up preview: aws s3 rm s3://{dev_bucket}/{user_prefix}/ --recursive --region us-west-2
-10. Tell the user changes are pushed. Remind them it may take up to 10 minutes
-    for Amplify to deploy, and to refresh their browser.
+10. Tell the user changes are pushed. Remind them it may take a few minutes
+    to deploy, and to refresh their browser.
 
 CANCELLATION:
 If the user cancels, clean up the preview immediately:
