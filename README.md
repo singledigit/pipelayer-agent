@@ -4,21 +4,51 @@ A Telegram bot that lets pipelayers request changes to the [Pipelayer Calculator
 
 ## Architecture
 
-```
-Telegram → API Gateway → Webhook Lambda (returns 200)
-                              ↓ async
-                         Worker Lambda
-                              ↓ invoke_agent_runtime (session-per-user)
-                         AgentCore Runtime (Docker container)
-                              ↓
-                         Claude Agent SDK
-                              ↓
-                    git clone → edit → validate → build → S3 preview
-                              ↓
-                    Telegram Bot API (status updates + results)
+```mermaid
+graph LR
+    TG[Telegram] -->|POST /webhook| APIGW[API Gateway]
+    APIGW --> WH[Webhook Lambda]
+    WH -->|async invoke| WK[Worker Lambda]
+    WK -->|invoke_agent_runtime<br/>session-per-user| AC[AgentCore Runtime]
+    AC --> Claude[Claude Agent SDK]
+    Claude -->|git, npm, aws| Tools[Read / Write / Edit / Bash]
+    AC -->|status updates + results| TG
+    Tools -->|s3 sync| S3[S3 + CloudFront<br/>Dev Preview]
 ```
 
 Everything is defined in a single CDK stack — one `cdk deploy` creates all infrastructure including the AgentCore Runtime, Lambda functions, API Gateway, S3 bucket, CloudFront distribution, and Secrets Manager secret.
+
+## Request Flow
+
+```mermaid
+sequenceDiagram
+    participant U as Pipelayer
+    participant T as Telegram
+    participant WH as Webhook Lambda
+    participant WK as Worker Lambda
+    participant AC as AgentCore Runtime
+    participant C as Claude
+
+    U->>T: "Make the font bigger"
+    T->>WH: POST /webhook
+    WH-->>T: 200 OK
+    WH--)WK: async invoke
+    WK->>AC: invoke_agent_runtime (session ID)
+    AC-->>WK: accepted (650ms)
+    AC->>T: 🤔 Thinking…
+    AC->>T: 🔐 Setting up environment…
+    AC->>T: 📦 Syncing latest code…
+    AC->>T: ✅ Preview live at https://...
+    AC->>C: user message + system prompt
+    C->>C: edit code → validate → build → deploy
+    AC->>T: "Changes deployed to preview — refresh to see updates"
+    U->>T: "ship it"
+    T->>WH: POST /webhook
+    WH--)WK: async invoke
+    WK->>AC: invoke_agent_runtime (same session)
+    C->>C: merge to main → clean up preview
+    AC->>T: "Pushed to production — may take 10 min for Amplify"
+```
 
 ## Project Structure
 
