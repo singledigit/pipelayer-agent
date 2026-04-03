@@ -144,7 +144,7 @@ aws secretsmanager put-secret-value \
 npm install -g @aws/agentcore
 
 # Start the local dev server (builds and runs the container)
-AWS_PROFILE=demo agentcore dev
+agentcore dev
 
 # In another terminal, test with a sample payload
 agentcore dev "hello"
