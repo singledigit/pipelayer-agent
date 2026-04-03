@@ -94,9 +94,19 @@ def handle_request(payload, context=None):
     """
     from lib.auth import is_authorized, parse_telegram_message
 
-    # Support simple prompt payloads for local dev testing
+    # Support simple prompt payloads for local dev testing.
+    # Synthesize a Telegram-shaped payload so the full agent flow runs.
     if "prompt" in payload and "message" not in payload:
-        return {"status": "ok", "response": "Agent is running. Send Telegram-formatted payloads for full testing."}
+        dev_user_id = int(os.environ.get("AUTHORIZED_USER_IDS", "0").split(",")[0].strip() or "0")
+        payload = {
+            "message": {
+                "message_id": 0,
+                "chat": {"id": dev_user_id},
+                "from": {"id": dev_user_id},
+                "text": payload["prompt"],
+                "date": 0,
+            }
+        }
 
     message = parse_telegram_message(payload)
     if message is None:

@@ -150,12 +150,15 @@ agentcore dev
 agentcore dev "hello"
 ```
 
-The agent expects Telegram webhook payloads in production. For local dev, simple `{"prompt": "..."}` payloads (what `agentcore dev "hello"` sends) return a health check response. To test the full Telegram flow locally, send a properly structured payload:
+The agent expects Telegram webhook payloads in production. For local dev, simple prompts work out of the box — the agent synthesizes a Telegram payload using the first authorized user ID from your environment:
 
 ```bash
-curl -X POST http://localhost:8080/invocations \
-  -H "Content-Type: application/json" \
-  -d '{"message": {"message_id": 1, "chat": {"id": 123}, "from": {"id": YOUR_USER_ID}, "text": "hello", "date": 0}}'
+# Set your env vars for local dev
+export AUTHORIZED_USER_IDS=123456789
+export TELEGRAM_BOT_TOKEN=your-token
+
+# Natural language works directly
+agentcore dev "make the font bigger on the slope calculator"
 ```
 
 ## Tear Down
