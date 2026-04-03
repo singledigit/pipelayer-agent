@@ -35,8 +35,9 @@ Everything is defined in a single CDK stack — one `cdk deploy` creates all inf
 │       └── models.py             # Data models
 ├── functions/                    # Lambda functions
 │   └── telegram_webhook.py      # Two-Lambda async relay pattern
+├── infra/                        # CDK infrastructure
+│   └── pipelayer_stack.py        # All AWS resources in one stack
 ├── app.py                        # CDK app entry point
-├── pipelayer_stack.py            # CDK stack (all infrastructure)
 ├── cdk.json                      # CDK configuration
 └── requirements.txt              # CDK Python dependencies
 ```
