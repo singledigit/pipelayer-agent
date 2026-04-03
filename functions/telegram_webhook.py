@@ -28,10 +28,11 @@ def handler(event, context):
     """Receive Telegram webhook POST, invoke AgentCore, return 200."""
 
     # Verify the request came from Telegram using the secret token.
-    # Telegram sends it as X-Telegram-Bot-Api-Secret-Token; API Gateway
-    # lowercases headers in the event.
+    # Telegram sends X-Telegram-Bot-Api-Secret-Token but API Gateway
+    # header casing varies, so do a case-insensitive lookup.
     headers = event.get("headers") or {}
-    incoming_secret = headers.get("x-telegram-bot-api-secret-token", "")
+    headers_lower = {k.lower(): v for k, v in headers.items()}
+    incoming_secret = headers_lower.get("x-telegram-bot-api-secret-token", "")
     if TELEGRAM_WEBHOOK_SECRET and incoming_secret != TELEGRAM_WEBHOOK_SECRET:
         logger.warning("Webhook secret mismatch — rejecting request")
         return {"statusCode": 403, "body": json.dumps({"ok": False})}
