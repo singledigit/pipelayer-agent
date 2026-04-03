@@ -138,7 +138,19 @@ aws secretsmanager put-secret-value \
 ```bash
 cd agent
 pip install -r requirements.txt
-agentcore dev
+
+# Copy and fill in environment variables
+cp ../.env.example ../.env
+# Edit .env with your values
+
+# Start the local dev server
+source ../.env && agentcore dev
+```
+
+Test locally with:
+
+```bash
+agentcore invoke --dev '{"message": {"message_id": 1, "chat": {"id": 123}, "from": {"id": 123}, "text": "hello", "date": 0}}'
 ```
 
 ## Tear Down
