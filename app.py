@@ -3,7 +3,7 @@
 
 import aws_cdk as cdk
 
-from pipelayer_stack import PipelayerStack
+from infra.pipelayer_stack import PipelayerStack
 
 app = cdk.App()
 

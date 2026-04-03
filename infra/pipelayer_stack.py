@@ -22,9 +22,10 @@ from aws_cdk import (
 )
 from constructs import Construct
 
-# Paths relative to this file
-AGENT_DIR = str(Path(__file__).resolve().parent / "agent")
-FUNCTIONS_DIR = str(Path(__file__).resolve().parent / "functions")
+# Paths relative to the repo root (one level up from infra/)
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+AGENT_DIR = str(_REPO_ROOT / "agent")
+FUNCTIONS_DIR = str(_REPO_ROOT / "functions")
 
 
 class PipelayerStack(cdk.Stack):
