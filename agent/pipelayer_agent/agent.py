@@ -1,4 +1,9 @@
-"""Claude Agent SDK configuration for the Pipelayer Telegram Agent."""
+"""Claude Agent SDK orchestration for the Pipelayer Telegram Agent.
+
+Handles workspace setup (SSH, git, npm), conversation history, and
+Claude invocation. Each user gets an isolated git branch and workspace
+directory that persists across messages within the same AgentCore session.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +14,10 @@ import subprocess
 from claude_agent_sdk import query, ClaudeAgentOptions
 
 logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# System prompt — injected into every Claude invocation
+# ---------------------------------------------------------------------------
 
 SYSTEM_PROMPT = """\
 You are a development assistant for the Pipelayer Calculator app — a mobile-first
@@ -37,65 +46,57 @@ The Pipelayer Calculator is a React + TypeScript + Vite PWA at the repo root:
 TOOLS AVAILABLE:
 You have Read, Write, Edit, Bash, Glob, and Grep tools.
 
-GUARDRAILS — YOU MUST FOLLOW THESE:
-1. ONLY modify files in src/ and tests/ directories. Never touch agent/, .kiro/, or infra files.
+GUARDRAILS:
+1. ONLY modify files in src/ and tests/ directories.
 2. ALWAYS run validation before deploying: cd {workspace} && npm run validate
-   This runs: typecheck → lint → test → build. ALL must pass.
 3. If validation fails, fix the issues and re-run until it passes.
 4. NEVER deploy code that fails validation.
 5. Keep changes focused — don't refactor unrelated code.
-6. Preserve the engineer tape (decimal feet) unit convention for the rolling offset calculator.
-7. Fitting angles are 11.25° / 22.5° / 45° / 90° — don't change these.
+6. Preserve the engineer tape (decimal feet) convention for the rolling offset calculator.
+7. Fitting angles are 11.25 / 22.5 / 45 / 90 degrees — don't change these.
 
 BRANCHING:
 - You are working on branch: {user_branch}
-- This branch is specific to this user. Other users have their own branches.
 - NEVER push directly to main. Always work on {user_branch}.
 
 WORKFLOW:
-1. The workspace is already on branch {user_branch} with latest main merged in.
-2. Understand the user's request. If unclear, ask for clarification via Telegram.
-3. Make the changes in {workspace} using Write/Edit tools.
-4. Run validation: cd {workspace} && npm run validate
-5. If validation fails, fix and retry (up to 3 attempts).
-6. Build and deploy to the user's preview area:
+1. Understand the user's request. If unclear, ask for clarification.
+2. Make the changes in {workspace}.
+3. Run validation: cd {workspace} && npm run validate
+4. If validation fails, fix and retry (up to 3 attempts).
+5. Build and deploy to preview:
    cd {workspace} && VITE_BASE=/{user_prefix}/ npm run build
    aws s3 sync {workspace}/dist/ s3://{dev_bucket}/{user_prefix}/ --delete --region us-west-2
-7. After deploying to preview, include the preview URL in your response:
-   "✅ Changes deployed to your preview: https://{dev_cdn_domain}/{user_prefix}/ — review and let me know if you want to push it live."
-8. Wait for user approval. Only merge to main when they explicitly say to push/approve/ship it.
-9. To merge to main:
+6. Share the preview URL and remind the user to refresh their browser:
+   "Changes deployed to your preview: https://{dev_cdn_domain}/{user_prefix}/ (refresh to see updates)"
+7. Wait for user approval before merging.
+8. To merge to main:
    cd {workspace} && git add -A && git commit -m "feat: <description>" && git push origin {user_branch}
-   cd {workspace} && git checkout main && git pull origin main
-   git merge {user_branch} --no-edit
-   If merge conflicts occur, resolve them preserving the user's intended changes, then run validation again.
-   git push origin main
-   cd {workspace} && git checkout {user_branch}
-10. Clean up the preview: aws s3 rm s3://{dev_bucket}/{user_prefix}/ --recursive --region us-west-2
-11. Tell the user changes have been pushed to production. Remind them it may take up to 10 minutes
-    for Amplify to build and deploy, and they should refresh their browser to see the update.
+   cd {workspace} && git checkout main && git pull origin main && git merge {user_branch} --no-edit
+   git push origin main && git checkout {user_branch}
+9. Clean up preview: aws s3 rm s3://{dev_bucket}/{user_prefix}/ --recursive --region us-west-2
+10. Tell the user changes are pushed. Remind them it may take up to 10 minutes
+    for Amplify to deploy, and to refresh their browser.
 
 CANCELLATION:
-If the user says "never mind", "cancel", or abandons the request, clean up immediately:
+If the user cancels, clean up the preview immediately:
    aws s3 rm s3://{dev_bucket}/{user_prefix}/ --recursive --region us-west-2
-Then confirm via Telegram that the preview has been removed.
 
-RESPONDING TO THE USER:
-Your response text is automatically sent to the user via Telegram.
-Do NOT send Telegram messages yourself via curl — the system handles delivery.
-Just respond naturally with your message text.
-
-FORMATTING RULES:
-- Use PLAIN TEXT only. No markdown, no HTML tags, no formatting symbols.
-- Do NOT use **, ##, ```, or any other markup — Telegram will show them as raw text.
+RESPONDING:
+- Your response is automatically sent to the user via Telegram. Do NOT use curl.
+- Use PLAIN TEXT only. No markdown, no HTML, no formatting symbols.
 - Use simple dashes (-) for lists.
 - Keep responses concise and conversational.
-- When sharing a preview link, remind the user to refresh their browser if they had it open.
 """
 
 
+# ---------------------------------------------------------------------------
+# Git / SSH setup
+# ---------------------------------------------------------------------------
+
+
 def _setup_git_ssh(workspace: str) -> None:
-    """Configure SSH for GitHub deploy key access."""
+    """Configure SSH with the GitHub deploy key from Secrets Manager."""
     secret_arn = os.environ.get("GITHUB_DEPLOY_KEY_SECRET", "")
     if not secret_arn:
         logger.warning("No GITHUB_DEPLOY_KEY_SECRET configured")
@@ -104,7 +105,10 @@ def _setup_git_ssh(workspace: str) -> None:
     import boto3
     import json
 
-    client = boto3.client("secretsmanager", region_name=os.environ.get("AWS_REGION", "us-west-2"))
+    client = boto3.client(
+        "secretsmanager",
+        region_name=os.environ.get("AWS_REGION", "us-west-2"),
+    )
     try:
         resp = client.get_secret_value(SecretId=secret_arn)
         secret = json.loads(resp["SecretString"])
@@ -132,33 +136,32 @@ def _setup_git_ssh(workspace: str) -> None:
     os.chmod(config_path, 0o600)
 
 
+def _run_cmd(args: list[str], **kwargs) -> subprocess.CompletedProcess:
+    """Run a shell command, log the result, and return the CompletedProcess."""
+    logger.info("Running: %s", " ".join(args))
+    result = subprocess.run(args, capture_output=True, text=True, **kwargs)
+    if result.returncode != 0:
+        logger.error(
+            "Command failed (exit %d): %s\nstderr: %s",
+            result.returncode, " ".join(args), result.stderr[:500],
+        )
+    return result
+
+
 def _get_user_branch(user_id: int) -> str:
-    """Return the branch name for a given user."""
     return f"dev/user-{user_id}"
 
 
 def _get_user_workspace(user_id: int) -> str:
-    """Return a per-user workspace directory."""
     base = os.environ.get("WORKSPACE", "/tmp/pipelayer")
     return f"{base}-{user_id}"
 
 
-def _run_cmd(args, **kwargs):
-    """Run a command with logging. Returns the CompletedProcess."""
-    print(f"[AGENT] Running: {' '.join(args)}", flush=True)
-    result = subprocess.run(args, capture_output=True, text=True, **kwargs)
-    if result.returncode != 0:
-        print(f"[AGENT] FAILED (exit {result.returncode}): {' '.join(args)}", flush=True)
-        print(f"[AGENT] stdout: {result.stdout[:500]}", flush=True)
-        print(f"[AGENT] stderr: {result.stderr[:500]}", flush=True)
-    else:
-        print(f"[AGENT] OK: {' '.join(args)}", flush=True)
-    return result
-
-
 def _ensure_repo_on_branch(workspace: str, branch: str) -> None:
-    """Clone repo if needed, ensure we're on the user's branch with latest main merged."""
-    github_repo = os.environ.get("GITHUB_REPO", "git@github.com:singledigit/pipelayer.git")
+    """Clone the repo if needed, then check out the user's branch."""
+    github_repo = os.environ.get(
+        "GITHUB_REPO", "git@github.com:singledigit/pipelayer.git"
+    )
 
     if os.path.exists(os.path.join(workspace, ".git")):
         _run_cmd(["git", "fetch", "origin"], cwd=workspace, timeout=60)
@@ -173,9 +176,9 @@ def _ensure_repo_on_branch(workspace: str, branch: str) -> None:
         ["git", "ls-remote", "--heads", "origin", branch],
         cwd=workspace, timeout=30,
     )
-    branch_exists_remote = branch in (result.stdout or "")
+    branch_exists = branch in (result.stdout or "")
 
-    if branch_exists_remote:
+    if branch_exists:
         _run_cmd(["git", "checkout", branch], cwd=workspace)
         _run_cmd(["git", "pull", "origin", branch], cwd=workspace, timeout=60)
     else:
@@ -187,66 +190,80 @@ def _ensure_repo_on_branch(workspace: str, branch: str) -> None:
     _run_cmd(["npm", "ci", "--prefer-offline"], cwd=workspace, timeout=120)
 
 
-# Per-user conversation history (persists in container memory via session affinity)
+# ---------------------------------------------------------------------------
+# Conversation history (in-memory, persists via AgentCore session affinity)
+# ---------------------------------------------------------------------------
+
 _conversation_history: dict[int, list[dict[str, str]]] = {}
-_MAX_HISTORY = 20  # Keep last 20 exchanges to avoid prompt bloat
+_MAX_HISTORY = 20
 
 
 def _get_history_prompt(user_id: int) -> str:
-    """Format conversation history as context for Claude."""
+    """Format prior exchanges as context appended to the system prompt."""
     history = _conversation_history.get(user_id, [])
     if not history:
         return ""
 
-    lines = ["\nCONVERSATION HISTORY (previous messages in this session):"]
+    lines = ["\nCONVERSATION HISTORY (previous messages this session):"]
     for entry in history:
         lines.append(f"User: {entry['user']}")
         lines.append(f"Assistant: {entry['assistant']}")
         lines.append("")
-    lines.append("Continue the conversation naturally. Remember what the user has told you.\n")
+    lines.append("Continue the conversation naturally. Remember what the user told you.\n")
     return "\n".join(lines)
 
 
 def _add_to_history(user_id: int, user_msg: str, assistant_msg: str) -> None:
-    """Append an exchange to the user's conversation history."""
+    """Record an exchange, keeping the last _MAX_HISTORY turns."""
     if user_id not in _conversation_history:
         _conversation_history[user_id] = []
     _conversation_history[user_id].append({
         "user": user_msg[:500],
         "assistant": assistant_msg[:500],
     })
-    # Trim to max
-    if len(_conversation_history[user_id]) > _MAX_HISTORY:
-        _conversation_history[user_id] = _conversation_history[user_id][-_MAX_HISTORY:]
+    _conversation_history[user_id] = _conversation_history[user_id][-_MAX_HISTORY:]
 
 
-async def run_agent(chat_id: int, user_id: int, message_text: str, on_status=None) -> str:
-    """Run the Claude Agent SDK with the given message."""
-    def _status(msg):
+# ---------------------------------------------------------------------------
+# Main entry point
+# ---------------------------------------------------------------------------
+
+
+async def run_agent(
+    chat_id: int,
+    user_id: int,
+    message_text: str,
+    on_status=None,
+) -> str:
+    """Set up the workspace (first call only), then invoke Claude."""
+
+    def _status(msg: str) -> None:
         if on_status:
             on_status(msg)
 
     user_branch = _get_user_branch(user_id)
     workspace = _get_user_workspace(user_id)
     user_prefix = f"user-{user_id}"
-
-    # First request for this user — full setup with status updates
-    workspace_exists = os.path.exists(os.path.join(workspace, ".git"))
     dev_bucket = os.environ.get("DEV_BUCKET", "")
 
-    if not workspace_exists:
+    # ── First request: full workspace setup with status updates ──
+    if not os.path.exists(os.path.join(workspace, ".git")):
         _status("🔐 Setting up environment…")
         _setup_git_ssh(workspace)
 
         _status("📦 Syncing latest code…")
         _ensure_repo_on_branch(workspace, user_branch)
 
+        # Build and deploy the current version so the preview URL works
         _status("🚀 Deploying current version to preview…")
         build_env = os.environ.copy()
         build_env["VITE_BASE"] = f"/{user_prefix}/"
-        build_result = _run_cmd(["npm", "run", "build"], cwd=workspace, timeout=120, env=build_env)
+        build_result = _run_cmd(
+            ["npm", "run", "build"], cwd=workspace, timeout=120, env=build_env,
+        )
+
         if build_result.returncode != 0:
-            _status("⚠️ Couldn't build the app — there might be an issue with the current code. I'll still try to help with your request.")
+            _status("Couldn't build the app — there might be an issue with the current code. I'll still try to help.")
         else:
             sync_result = _run_cmd(
                 ["aws", "s3", "sync", f"{workspace}/dist/",
@@ -254,27 +271,28 @@ async def run_agent(chat_id: int, user_id: int, message_text: str, on_status=Non
                 cwd=workspace, timeout=120,
             )
             if sync_result.returncode != 0:
-                _status("⚠️ Built the app but couldn't upload the preview. I'll still try to help with your request.")
+                _status("Built the app but couldn't upload the preview. I'll still try to help.")
             else:
                 dev_cdn = os.environ.get("DEV_CDN_DOMAIN", "")
-                _status(f"✅ Ready — preview live at https://{dev_cdn}/{user_prefix}/")
+                _status(f"✅ Preview live at https://{dev_cdn}/{user_prefix}/")
     else:
-        # Workspace already exists — SSH might need re-setup (ephemeral)
+        # Subsequent requests — workspace exists, just re-setup SSH
         _setup_git_ssh(workspace)
 
+    # ── Build the prompt with conversation history ───────────────
     system_prompt = SYSTEM_PROMPT.format(
         chat_id=chat_id,
         user_id=user_id,
         user_branch=user_branch,
         user_prefix=user_prefix,
         workspace=workspace,
-        dev_bucket=os.environ.get("DEV_BUCKET", ""),
+        dev_bucket=dev_bucket,
         dev_cdn_domain=os.environ.get("DEV_CDN_DOMAIN", ""),
         github_repo=os.environ.get("GITHUB_REPO", "git@github.com:singledigit/pipelayer.git"),
         telegram_bot_token=os.environ.get("TELEGRAM_BOT_TOKEN", ""),
     ) + _get_history_prompt(user_id)
 
-    print(f"[AGENT] Starting Claude Agent SDK query for user_id={user_id} (history={len(_conversation_history.get(user_id, []))} turns)", flush=True)
+    # ── Invoke Claude ────────────────────────────────────────────
     result_text = ""
 
     try:
@@ -287,19 +305,14 @@ async def run_agent(chat_id: int, user_id: int, message_text: str, on_status=Non
                 max_turns=30,
             ),
         ):
-            print(f"[AGENT] Claude message: type={type(message).__name__}", flush=True)
             if hasattr(message, "result"):
-                print(f"[AGENT] Result: {str(message.result)[:500]}", flush=True)
                 result_text = str(message.result)
             elif hasattr(message, "content") and isinstance(message.content, str):
-                print(f"[AGENT] Content: {message.content[:500]}", flush=True)
                 result_text = message.content
     except Exception as exc:
-        print(f"[AGENT] Claude SDK error: {exc}", flush=True)
-        # If we already got a result before the error, use it
-        if result_text:
-            print("[AGENT] Using result captured before error", flush=True)
-        else:
+        logger.error("Claude SDK error: %s", exc)
+        # If Claude produced a result before the error, use it
+        if not result_text:
             raise
 
     result = result_text or "Done."

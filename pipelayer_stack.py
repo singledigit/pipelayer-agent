@@ -1,6 +1,10 @@
-"""Pipelayer Agent — single CDK stack for all infrastructure.
+"""Pipelayer Agent — unified CDK stack.
 
-Replaces both the SAM template and `agentcore launch` with one `cdk deploy`.
+Deploys the complete Telegram → AgentCore pipeline in a single `cdk deploy`:
+  - API Gateway + Lambda relay for Telegram webhooks
+  - Bedrock AgentCore Runtime (container-based, built from agent/ directory)
+  - S3 + CloudFront for per-user dev preview hosting
+  - Secrets Manager for the GitHub deploy key
 """
 
 from pathlib import Path
@@ -18,6 +22,7 @@ from aws_cdk import (
 )
 from constructs import Construct
 
+# Paths relative to this file
 AGENT_DIR = str(Path(__file__).resolve().parent / "agent")
 FUNCTIONS_DIR = str(Path(__file__).resolve().parent / "functions")
 
@@ -27,6 +32,7 @@ class PipelayerStack(cdk.Stack):
         super().__init__(scope, construct_id, **kwargs)
 
         # ── Parameters ──────────────────────────────────────────
+
         telegram_bot_token = cdk.CfnParameter(
             self, "TelegramBotToken",
             type="String",
@@ -37,17 +43,19 @@ class PipelayerStack(cdk.Stack):
         authorized_user_ids = cdk.CfnParameter(
             self, "AuthorizedUserIds",
             type="String",
-            description="Comma-separated Telegram user IDs authorized to use the bot",
+            description="Comma-separated Telegram user IDs",
         )
 
         dev_bucket_name = cdk.CfnParameter(
             self, "DevBucketName",
             type="String",
             default="pipelayer-dev-preview",
-            description="S3 bucket name for dev preview deployments",
+            description="S3 bucket for dev preview deployments",
         )
 
-        # ── S3 Dev Preview Bucket (private, served via CloudFront) ─
+        # ── Dev Preview: S3 + CloudFront ────────────────────────
+        # Private bucket — all access goes through CloudFront OAC.
+
         dev_preview_bucket = s3.Bucket(
             self, "DevPreviewBucket",
             bucket_name=dev_bucket_name.value_as_string,
@@ -55,27 +63,26 @@ class PipelayerStack(cdk.Stack):
             removal_policy=cdk.RemovalPolicy.RETAIN,
         )
 
-        # ── CloudFront Function (directory → index.html) ───────────
+        # Rewrite trailing-slash requests to index.html so SPA
+        # subpaths like /user-123/ resolve correctly.
         url_rewrite_fn = cloudfront.Function(
             self, "UrlRewriteFunction",
-            code=cloudfront.FunctionCode.from_inline("""
-function handler(event) {
-    var request = event.request;
-    var uri = request.uri;
-    if (uri.endsWith('/')) {
-        request.uri += 'index.html';
-    }
-    return request;
-}
-"""),
+            code=cloudfront.FunctionCode.from_inline(
+                "function handler(event) {"
+                "  var req = event.request;"
+                "  if (req.uri.endsWith('/')) req.uri += 'index.html';"
+                "  return req;"
+                "}"
+            ),
             runtime=cloudfront.FunctionRuntime.JS_2_0,
         )
 
-        # ── CloudFront Distribution ─────────────────────────────
         dev_distribution = cloudfront.Distribution(
             self, "DevPreviewDistribution",
             default_behavior=cloudfront.BehaviorOptions(
-                origin=origins.S3BucketOrigin.with_origin_access_control(dev_preview_bucket),
+                origin=origins.S3BucketOrigin.with_origin_access_control(
+                    dev_preview_bucket,
+                ),
                 viewer_protocol_policy=cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
                 cache_policy=cloudfront.CachePolicy.CACHING_DISABLED,
                 function_associations=[
@@ -86,6 +93,7 @@ function handler(event) {
                 ],
             ),
             default_root_object="index.html",
+            # Return the SPA shell for missing keys (client-side routing)
             error_responses=[
                 cloudfront.ErrorResponse(
                     http_status=403,
@@ -95,24 +103,35 @@ function handler(event) {
             ],
         )
 
-        # ── Secrets Manager for GitHub deploy key ───────────────
+        # ── Secrets Manager ─────────────────────────────────────
+        # Holds the SSH deploy key for pushing to the pipelayer repo.
+        # After first deploy, store the real key with:
+        #   aws secretsmanager put-secret-value --secret-id pipelayer/github-deploy-key \
+        #     --secret-string '{"private_key": "<key>"}'
+
         deploy_key_secret = secretsmanager.Secret(
             self, "DeployKeySecret",
             secret_name="pipelayer/github-deploy-key",
-            description="SSH deploy key for pushing to singledigit/pipelayer",
+            description="SSH deploy key for singledigit/pipelayer",
             secret_string_value=cdk.SecretValue.unsafe_plain_text(
                 '{"private_key": "PLACEHOLDER"}'
             ),
         )
 
-        # ── AgentCore Runtime (replaces `agentcore launch`) ─────
-        # CDK builds the Docker image, pushes to ECR, and wires
-        # the URI into the Runtime resource — all in one deploy.
+        # ── AgentCore Runtime ───────────────────────────────────
+        # CDK's from_asset() builds the Docker image from agent/,
+        # pushes it to an auto-managed ECR repo, and passes the
+        # URI to the Runtime resource. No separate build pipeline.
+
         agent_runtime = agentcore.Runtime(
             self, "PipelayerRuntime",
             runtime_name="pipelayer_agent",
             agent_runtime_artifact=agentcore.AgentRuntimeArtifact.from_asset(AGENT_DIR),
             protocol_configuration=agentcore.ProtocolType.HTTP,
+            description="Pipelayer Telegram agent — Claude via Bedrock AgentCore",
+            lifecycle_configuration=agentcore.LifecycleConfiguration(
+                idle_runtime_session_timeout=cdk.Duration.minutes(15),
+            ),
             environment_variables={
                 "TELEGRAM_BOT_TOKEN": telegram_bot_token.value_as_string,
                 "AUTHORIZED_USER_IDS": authorized_user_ids.value_as_string,
@@ -123,16 +142,11 @@ function handler(event) {
                 "CLAUDE_CODE_USE_BEDROCK": "1",
                 "WORKSPACE": "/tmp/pipelayer",
             },
-            description="Pipelayer Telegram agent — Claude via Bedrock AgentCore",
-            lifecycle_configuration=agentcore.LifecycleConfiguration(
-                idle_runtime_session_timeout=cdk.Duration.minutes(15),
-            ),
         )
 
-        # Grant the runtime access to the deploy key secret
+        # Runtime IAM permissions
         deploy_key_secret.grant_read(agent_runtime)
 
-        # Grant the runtime access to the dev preview bucket
         agent_runtime.add_to_role_policy(
             iam.PolicyStatement(
                 actions=["s3:PutObject", "s3:DeleteObject", "s3:ListBucket"],
@@ -143,10 +157,12 @@ function handler(event) {
             )
         )
 
-        # Grant the runtime access to invoke Bedrock models and inference profiles
         agent_runtime.add_to_role_policy(
             iam.PolicyStatement(
-                actions=["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+                actions=[
+                    "bedrock:InvokeModel",
+                    "bedrock:InvokeModelWithResponseStream",
+                ],
                 resources=[
                     "arn:aws:bedrock:*::foundation-model/*",
                     "arn:aws:bedrock:*:*:inference-profile/*",
@@ -154,7 +170,11 @@ function handler(event) {
             )
         )
 
-        # ── Lambda: Worker (calls AgentCore) ────────────────────
+        # ── Telegram Webhook Relay ──────────────────────────────
+        # Two-Lambda pattern: webhook returns 200 to Telegram
+        # immediately, then fires the worker async. The worker
+        # invokes AgentCore with a stable session ID per user.
+
         worker_fn = lambda_.Function(
             self, "WorkerFunction",
             function_name="pipelayer-telegram-worker",
@@ -168,10 +188,8 @@ function handler(event) {
             },
         )
 
-        # Grant the worker permission to invoke the AgentCore runtime
         agent_runtime.grant_invoke(worker_fn)
 
-        # ── Lambda: Webhook (fast 200, fires worker async) ──────
         webhook_fn = lambda_.Function(
             self, "WebhookFunction",
             function_name="pipelayer-telegram-webhook",
@@ -189,35 +207,32 @@ function handler(event) {
         worker_fn.grant_invoke(webhook_fn)
 
         # ── API Gateway ─────────────────────────────────────────
+
         api = apigw.RestApi(
             self, "TelegramWebhookApi",
             rest_api_name="pipelayer-telegram-webhook",
         )
 
-        webhook_resource = api.root.add_resource("webhook")
-        webhook_resource.add_method(
+        api.root.add_resource("webhook").add_method(
             "POST",
             apigw.LambdaIntegration(webhook_fn),
         )
 
-        # ── Outputs ─────────────────────────────────────────────
+        # ── Stack Outputs ───────────────────────────────────────
+
         cdk.CfnOutput(self, "WebhookUrl",
-            description="URL to register as Telegram bot webhook",
             value=f"{api.url}webhook",
+            description="Register this URL as the Telegram bot webhook",
         )
         cdk.CfnOutput(self, "DevPreviewUrl",
-            description="Dev preview URL (CloudFront)",
             value=f"https://{dev_distribution.distribution_domain_name}",
-        )
-        cdk.CfnOutput(self, "DevBucketNameOutput",
-            description="Dev preview S3 bucket name",
-            value=dev_preview_bucket.bucket_name,
-        )
-        cdk.CfnOutput(self, "DeployKeySecretArn",
-            description="ARN of the deploy key secret",
-            value=deploy_key_secret.secret_arn,
+            description="CloudFront URL for dev previews",
         )
         cdk.CfnOutput(self, "AgentRuntimeArn",
-            description="ARN of the AgentCore runtime",
             value=agent_runtime.agent_runtime_arn,
+            description="AgentCore Runtime ARN",
+        )
+        cdk.CfnOutput(self, "DeployKeySecretArn",
+            value=deploy_key_secret.secret_arn,
+            description="Secrets Manager ARN for the GitHub deploy key",
         )

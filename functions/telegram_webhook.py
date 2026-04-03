@@ -1,7 +1,13 @@
-"""Lambda functions for the Telegram webhook relay.
+"""Telegram webhook relay — two-Lambda async pattern.
 
-handler         – API Gateway entry point. Returns 200 immediately, fires worker async.
-worker_handler  – Invoked async by handler. Fires AgentCore and returns.
+WebhookFunction (handler):
+    API Gateway entry point. Parses the Telegram payload, returns 200
+    immediately, and fires the worker Lambda asynchronously.
+
+WorkerFunction (worker_handler):
+    Invoked async by the webhook. Calls AgentCore with a stable session
+    ID derived from the Telegram user, so the same user reuses the same
+    container across messages.
 """
 
 import json
@@ -19,7 +25,7 @@ REGION = os.environ.get("AWS_REGION", "us-west-2")
 
 
 def handler(event, context):
-    """Receive Telegram webhook POST, return 200 immediately, invoke worker async."""
+    """Receive Telegram webhook POST and return 200 immediately."""
     body = event.get("body", "{}")
     if event.get("isBase64Encoded"):
         import base64
@@ -32,6 +38,7 @@ def handler(event, context):
 
     logger.info("Telegram update_id=%s", payload.get("update_id"))
 
+    # Fire worker async — don't wait for the agent to finish
     if WORKER_FN_ARN:
         boto3.client("lambda", region_name=REGION).invoke(
             FunctionName=WORKER_FN_ARN,
@@ -43,15 +50,16 @@ def handler(event, context):
 
 
 def worker_handler(event, context):
-    """Worker Lambda: fires AgentCore invocation and returns immediately.
-
-    The agent handles everything — it sends Telegram messages directly
-    via the Bot API. We don't need the response.
-    """
+    """Invoke AgentCore with a stable session ID per Telegram user."""
     update_id = event.get("update_id")
+
+    # Derive a stable session ID from the Telegram user ID so
+    # subsequent messages reuse the same AgentCore container.
+    # AgentCore requires session IDs to be at least 33 characters.
     user_id = str(event.get("message", {}).get("from", {}).get("id", "unknown"))
     session_id = f"telegram-user-session-id-{user_id}"
-    logger.info("Worker firing AgentCore for update_id=%s session=%s", update_id, session_id)
+
+    logger.info("Invoking AgentCore: update_id=%s session=%s", update_id, session_id)
 
     client = boto3.client("bedrock-agentcore", region_name=REGION)
     try:
@@ -62,6 +70,6 @@ def worker_handler(event, context):
             accept="application/json",
             payload=json.dumps(event).encode("utf-8"),
         )
-        logger.info("AgentCore invocation fired for update_id=%s", update_id)
+        logger.info("AgentCore invocation complete: update_id=%s", update_id)
     except Exception as exc:
-        logger.error("Failed to invoke agent for update_id=%s: %s", update_id, exc)
+        logger.error("AgentCore invocation failed: update_id=%s error=%s", update_id, exc)
