@@ -128,7 +128,35 @@ def handle_request(payload, context=None):
             return {"status": "ok", "reason": "already_processing"}
         _active_users.add(message.user_id)
 
-    _send_telegram_message(chat_id, "🤔 Thinking…")
+    _is_local_dev = os.environ.get("LOCAL_DEV") == "1"
+
+    if not _is_local_dev:
+        _send_telegram_message(chat_id, "🤔 Thinking…")
+
+    # In local dev, run synchronously so the response comes back in
+    # the HTTP response. In production, spawn a background thread
+    # so invoke_agent_runtime returns immediately.
+    if _is_local_dev:
+        import asyncio
+
+        try:
+            from lib.agent import run_agent
+
+            result_text = asyncio.run(
+                run_agent(
+                    chat_id=message.chat_id,
+                    user_id=message.user_id,
+                    message_text=message.text,
+                    on_status=lambda msg: None,
+                )
+            )
+        except Exception as exc:
+            result_text = f"Error: {type(exc).__name__}: {exc}"
+        finally:
+            with _active_users_lock:
+                _active_users.discard(message.user_id)
+
+        return {"status": "ok", "response": result_text}
 
     # Register an async task so the runtime stays alive while the
     # background thread works (reports HealthyBusy on /ping).
