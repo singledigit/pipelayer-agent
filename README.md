@@ -135,30 +135,6 @@ aws secretsmanager put-secret-value \
   --secret-string "{\"private_key\": $(echo "$PRIVATE_KEY" | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read()))')}"
 ```
 
-## Local Development
-
-```bash
-# Install the AgentCore CLI
-npm install -g @aws/agentcore
-
-# Start the local dev server (builds and runs the container)
-agentcore dev
-
-# In another terminal, test with a sample payload
-agentcore dev "hello"
-```
-
-The agent expects Telegram webhook payloads in production. For local dev, simple prompts work out of the box — the agent synthesizes a Telegram payload using the first authorized user ID from your environment:
-
-```bash
-# Set your env vars for local dev
-export AUTHORIZED_USER_IDS=123456789
-export TELEGRAM_BOT_TOKEN=your-token
-
-# Natural language works directly
-agentcore dev "make the font bigger on the slope calculator"
-```
-
 ## Tear Down
 
 ```bash
