@@ -89,8 +89,14 @@ def handle_request(payload, context=None):
     Validates the message, sends an acknowledgment, then spawns a
     background thread for the actual agent work. Returns immediately
     so invoke_agent_runtime completes in under a second.
+
+    Also accepts simple {"prompt": "..."} payloads for local dev testing.
     """
     from lib.auth import is_authorized, parse_telegram_message
+
+    # Support simple prompt payloads for local dev testing
+    if "prompt" in payload and "message" not in payload:
+        return {"status": "ok", "response": "Agent is running. Send Telegram-formatted payloads for full testing."}
 
     message = parse_telegram_message(payload)
     if message is None:
