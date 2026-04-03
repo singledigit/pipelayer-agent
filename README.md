@@ -5,7 +5,7 @@ A Telegram bot that lets pipelayers request changes to the [Pipelayer Calculator
 ## Architecture
 
 ```mermaid
-graph LR
+graph TD
     TG[Telegram] -->|POST /webhook| APIGW[API Gateway]
     APIGW --> WH[Webhook Lambda]
     WH -->|async invoke| WK[Worker Lambda]
