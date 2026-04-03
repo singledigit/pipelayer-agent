@@ -19,4 +19,10 @@ __pycache__/
 # OS
 .DS_Store
 
+# IDE
+.vscode/
+
 creds.txt
+
+# Blog
+blog/

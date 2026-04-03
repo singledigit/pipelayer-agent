@@ -25,7 +25,6 @@ sequenceDiagram
     participant U as Pipelayer
     participant T as Telegram
     participant WH as Webhook Lambda
-    participant WK as Worker Lambda
     participant AC as AgentCore Runtime
     participant C as Claude
 
