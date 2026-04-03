@@ -7,12 +7,13 @@ A Telegram bot that lets pipelayers request changes to the [Pipelayer Calculator
 ```mermaid
 graph TD
     TG[Telegram] --> APIGW[API Gateway]
-    APIGW --> WH[Lambda]
-    WH --> AC[AgentCore Runtime]
-    AC --> Claude[Claude Agent SDK]
-    Claude --> Tools[Read / Write / Edit / Bash]
+    APIGW --> LB[Lambda]
+    LB --> AC[AgentCore Runtime]
+    AC --> Bedrock[Amazon Bedrock]
+    AC --> SM[Secrets Manager]
+    AC --> GH[GitHub]
+    AC --> S3[S3 + CloudFront]
     AC --> TG
-    Tools --> S3[S3 + CloudFront]
 ```
 
 Everything is defined in a single CDK stack — one `cdk deploy` creates all infrastructure including the AgentCore Runtime, Lambda functions, API Gateway, S3 bucket, CloudFront distribution, and Secrets Manager secret.
