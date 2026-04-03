@@ -171,25 +171,11 @@ class PipelayerStack(cdk.Stack):
             )
         )
 
-        # ── Telegram Webhook Relay ──────────────────────────────
-        # Two-Lambda pattern: webhook returns 200 to Telegram
-        # immediately, then fires the worker async. The worker
-        # invokes AgentCore with a stable session ID per user.
-
-        worker_fn = lambda_.Function(
-            self, "WorkerFunction",
-            function_name="pipelayer-telegram-worker",
-            runtime=lambda_.Runtime.PYTHON_3_11,
-            handler="telegram_webhook.worker_handler",
-            code=lambda_.Code.from_asset(FUNCTIONS_DIR),
-            timeout=cdk.Duration.seconds(30),
-            memory_size=128,
-            environment={
-                "AGENT_RUNTIME_ARN": agent_runtime.agent_runtime_arn,
-            },
-        )
-
-        agent_runtime.grant_invoke(worker_fn)
+        # ── Telegram Webhook Lambda ──────────────────────────────
+        # Single Lambda: receives the Telegram POST, invokes AgentCore
+        # with a stable session ID per user, and returns 200. The
+        # AgentCore async entrypoint returns in ~650ms, well within
+        # Telegram's timeout.
 
         webhook_fn = lambda_.Function(
             self, "WebhookFunction",
@@ -200,12 +186,11 @@ class PipelayerStack(cdk.Stack):
             timeout=cdk.Duration.seconds(10),
             memory_size=128,
             environment={
-                "WORKER_FN_ARN": worker_fn.function_arn,
                 "AGENT_RUNTIME_ARN": agent_runtime.agent_runtime_arn,
             },
         )
 
-        worker_fn.grant_invoke(webhook_fn)
+        agent_runtime.grant_invoke(webhook_fn)
 
         # ── API Gateway ─────────────────────────────────────────
 

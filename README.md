@@ -6,14 +6,13 @@ A Telegram bot that lets pipelayers request changes to the [Pipelayer Calculator
 
 ```mermaid
 graph TD
-    TG[Telegram] -->|POST /webhook| APIGW[API Gateway]
-    APIGW --> WH[Webhook Lambda]
-    WH -->|async invoke| WK[Worker Lambda]
-    WK -->|invoke_agent_runtime<br/>session-per-user| AC[AgentCore Runtime]
+    TG[Telegram] --> APIGW[API Gateway]
+    APIGW --> WH[Lambda]
+    WH --> AC[AgentCore Runtime]
     AC --> Claude[Claude Agent SDK]
-    Claude -->|git, npm, aws| Tools[Read / Write / Edit / Bash]
-    AC -->|status updates + results| TG
-    Tools -->|s3 sync| S3[S3 + CloudFront<br/>Dev Preview]
+    Claude --> Tools[Read / Write / Edit / Bash]
+    AC --> TG
+    Tools --> S3[S3 + CloudFront]
 ```
 
 Everything is defined in a single CDK stack — one `cdk deploy` creates all infrastructure including the AgentCore Runtime, Lambda functions, API Gateway, S3 bucket, CloudFront distribution, and Secrets Manager secret.
@@ -31,10 +30,9 @@ sequenceDiagram
 
     U->>T: "Make the font bigger"
     T->>WH: POST /webhook
+    WH->>AC: invoke_agent_runtime (session ID)
+    AC-->>WH: accepted (650ms)
     WH-->>T: 200 OK
-    WH--)WK: async invoke
-    WK->>AC: invoke_agent_runtime (session ID)
-    AC-->>WK: accepted (650ms)
     AC->>T: 🤔 Thinking…
     AC->>T: 🔐 Setting up environment…
     AC->>T: 📦 Syncing latest code…
@@ -44,8 +42,7 @@ sequenceDiagram
     AC->>T: "Changes deployed to preview — refresh to see updates"
     U->>T: "ship it"
     T->>WH: POST /webhook
-    WH--)WK: async invoke
-    WK->>AC: invoke_agent_runtime (same session)
+    WH->>AC: invoke_agent_runtime (same session)
     C->>C: merge to main → clean up preview
     AC->>T: "Pushed to production — changes deploying, may take a few minutes"
 ```
@@ -65,8 +62,8 @@ sequenceDiagram
 │           ├── auth.py           # Telegram message parsing + authorization
 │           ├── config.py         # Environment variable configuration
 │           └── models.py         # Data models
-├── functions/                    # Lambda functions
-│   └── telegram_webhook.py      # Two-Lambda async relay pattern
+├── functions/                    # Lambda function
+│   └── telegram_webhook.py      # Webhook → AgentCore relay
 ├── infra/                        # CDK infrastructure
 │   └── pipelayer_stack.py        # All AWS resources in one stack
 ├── agentcore/                    # AgentCore CLI configuration
@@ -78,7 +75,7 @@ sequenceDiagram
 
 ## Key Design Decisions
 
-- **Async entrypoint pattern**: The AgentCore `@app.entrypoint` returns immediately after spawning a background thread. This keeps `invoke_agent_runtime` fast (~650ms) while the agent works for minutes in the background.
+- **Async entrypoint pattern**: The AgentCore `@app.entrypoint` returns immediately after spawning a background thread. This keeps `invoke_agent_runtime` fast (~650ms) so the webhook Lambda can return 200 to Telegram within its timeout window.
 - **Session affinity**: Each Telegram user gets a stable `runtimeSessionId`, so subsequent messages reuse the same container. The workspace (git repo, node_modules) persists across messages.
 - **Conversation history**: Prior exchanges are appended to the system prompt so Claude remembers context within a session.
 - **CDK `from_asset()`**: The AgentCore Runtime container is built from the `app/pipelayer_agent/` directory by CDK — no separate ECR push or build pipeline needed.
