@@ -20,11 +20,22 @@ logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 AGENT_RUNTIME_ARN = os.environ.get("AGENT_RUNTIME_ARN", "")
+TELEGRAM_WEBHOOK_SECRET = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "")
 REGION = os.environ.get("AWS_REGION", "us-west-2")
 
 
 def handler(event, context):
     """Receive Telegram webhook POST, invoke AgentCore, return 200."""
+
+    # Verify the request came from Telegram using the secret token.
+    # Telegram sends it as X-Telegram-Bot-Api-Secret-Token; API Gateway
+    # lowercases headers in the event.
+    headers = event.get("headers") or {}
+    incoming_secret = headers.get("x-telegram-bot-api-secret-token", "")
+    if TELEGRAM_WEBHOOK_SECRET and incoming_secret != TELEGRAM_WEBHOOK_SECRET:
+        logger.warning("Webhook secret mismatch — rejecting request")
+        return {"statusCode": 403, "body": json.dumps({"ok": False})}
+
     body = event.get("body", "{}")
     if event.get("isBase64Encoded"):
         import base64

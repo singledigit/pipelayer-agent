@@ -54,6 +54,13 @@ class PipelayerStack(cdk.Stack):
             description="S3 bucket for dev preview deployments",
         )
 
+        webhook_secret = cdk.CfnParameter(
+            self, "TelegramWebhookSecret",
+            type="String",
+            no_echo=True,
+            description="Secret token for verifying Telegram webhook requests (1-256 chars, A-Za-z0-9_-)",
+        )
+
         # ── Dev Preview: S3 + CloudFront ────────────────────────
         # Private bucket — all access goes through CloudFront OAC.
 
@@ -187,6 +194,7 @@ class PipelayerStack(cdk.Stack):
             memory_size=128,
             environment={
                 "AGENT_RUNTIME_ARN": agent_runtime.agent_runtime_arn,
+                "TELEGRAM_WEBHOOK_SECRET": webhook_secret.value_as_string,
             },
         )
 

@@ -102,6 +102,7 @@ cdk bootstrap
 cdk deploy \
   --parameters TelegramBotToken=YOUR_BOT_TOKEN \
   --parameters AuthorizedUserIds=COMMA_SEPARATED_IDS \
+  --parameters TelegramWebhookSecret=YOUR_WEBHOOK_SECRET \
   --parameters DevBucketName=pipelayer-dev-preview
 ```
 
@@ -113,7 +114,7 @@ WEBHOOK_URL=$(aws cloudformation describe-stacks \
   --query "Stacks[0].Outputs[?OutputKey=='WebhookUrl'].OutputValue" \
   --output text)
 
-curl -s "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook?url=${WEBHOOK_URL}"
+curl -s "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook?url=${WEBHOOK_URL}&secret_token=${TELEGRAM_WEBHOOK_SECRET}"
 ```
 
 ## Post-Deploy: GitHub Deploy Key
