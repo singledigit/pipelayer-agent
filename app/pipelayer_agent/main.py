@@ -61,7 +61,7 @@ def _run_agent_background(
     import traceback
 
     try:
-        from pipelayer_agent.agent import run_agent
+        from lib.agent import run_agent
 
         result_text = asyncio.run(
             run_agent(
@@ -90,7 +90,7 @@ def handle_request(payload, context=None):
     background thread for the actual agent work. Returns immediately
     so invoke_agent_runtime completes in under a second.
     """
-    from pipelayer_agent.auth import is_authorized, parse_telegram_message
+    from lib.auth import is_authorized, parse_telegram_message
 
     message = parse_telegram_message(payload)
     if message is None:

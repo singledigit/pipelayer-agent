@@ -24,7 +24,7 @@ from constructs import Construct
 
 # Paths relative to the repo root (one level up from infra/)
 _REPO_ROOT = Path(__file__).resolve().parent.parent
-AGENT_DIR = str(_REPO_ROOT / "agent")
+AGENT_DIR = str(_REPO_ROOT / "app" / "pipelayer_agent")
 FUNCTIONS_DIR = str(_REPO_ROOT / "functions")
 
 

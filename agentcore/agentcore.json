@@ -1,0 +1,19 @@
+{
+  "name": "PipelayerAgent",
+  "version": 1,
+  "runtimes": [
+    {
+      "type": "AgentCoreRuntime",
+      "name": "pipelayer_agent",
+      "build": "Container",
+      "entrypoint": "main.py",
+      "codeLocation": "app/pipelayer_agent/",
+      "runtimeVersion": "PYTHON_3_11",
+      "networkMode": "PUBLIC"
+    }
+  ],
+  "memories": [],
+  "credentials": [],
+  "evaluators": [],
+  "onlineEvalConfigs": []
+}

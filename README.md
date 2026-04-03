@@ -54,19 +54,23 @@ sequenceDiagram
 
 ```
 .
-├── agent/                        # AgentCore container
-│   ├── Dockerfile                # Multi-stage build (~230 MB compressed)
-│   ├── requirements.txt          # Agent Python dependencies
-│   └── pipelayer_agent/          # Agent application code
+├── app/                          # Agent application code
+│   └── pipelayer_agent/          # AgentCore container agent
+│       ├── Dockerfile            # Multi-stage build (~230 MB compressed)
+│       ├── pyproject.toml        # Agent Python dependencies
+│       ├── requirements.txt      # Pip requirements (used by Dockerfile)
 │       ├── main.py               # AgentCore entry point (async task pattern)
-│       ├── agent.py              # Claude SDK orchestration + workspace setup
-│       ├── auth.py               # Telegram message parsing + authorization
-│       ├── config.py             # Environment variable configuration
-│       └── models.py             # Data models
+│       └── lib/                  # Supporting modules
+│           ├── agent.py          # Claude SDK orchestration + workspace setup
+│           ├── auth.py           # Telegram message parsing + authorization
+│           ├── config.py         # Environment variable configuration
+│           └── models.py         # Data models
 ├── functions/                    # Lambda functions
 │   └── telegram_webhook.py      # Two-Lambda async relay pattern
 ├── infra/                        # CDK infrastructure
 │   └── pipelayer_stack.py        # All AWS resources in one stack
+├── agentcore/                    # AgentCore CLI configuration
+│   └── agentcore.json            # Agent, memory, and credential specs
 ├── app.py                        # CDK app entry point
 ├── cdk.json                      # CDK configuration
 └── requirements.txt              # CDK Python dependencies
@@ -77,7 +81,7 @@ sequenceDiagram
 - **Async entrypoint pattern**: The AgentCore `@app.entrypoint` returns immediately after spawning a background thread. This keeps `invoke_agent_runtime` fast (~650ms) while the agent works for minutes in the background.
 - **Session affinity**: Each Telegram user gets a stable `runtimeSessionId`, so subsequent messages reuse the same container. The workspace (git repo, node_modules) persists across messages.
 - **Conversation history**: Prior exchanges are appended to the system prompt so Claude remembers context within a session.
-- **CDK `from_asset()`**: The AgentCore Runtime container is built from the `agent/` directory by CDK — no separate ECR push or build pipeline needed.
+- **CDK `from_asset()`**: The AgentCore Runtime container is built from the `app/pipelayer_agent/` directory by CDK — no separate ECR push or build pipeline needed.
 
 ## Prerequisites
 
@@ -136,21 +140,14 @@ aws secretsmanager put-secret-value \
 ## Local Development
 
 ```bash
-cd agent
-pip install -r requirements.txt
+# Install the AgentCore CLI
+npm install -g @aws/agentcore
 
-# Copy and fill in environment variables
-cp ../.env.example ../.env
-# Edit .env with your values
+# Start the local dev server (builds and runs the container)
+AWS_PROFILE=demo agentcore dev
 
-# Start the local dev server
-source ../.env && agentcore dev
-```
-
-Test locally with:
-
-```bash
-agentcore invoke --dev '{"message": {"message_id": 1, "chat": {"id": 123}, "from": {"id": 123}, "text": "hello", "date": 0}}'
+# In another terminal, test with a sample payload
+agentcore dev "hello"
 ```
 
 ## Tear Down

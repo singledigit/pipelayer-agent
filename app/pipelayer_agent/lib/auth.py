@@ -5,8 +5,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from pipelayer_agent import config
-from pipelayer_agent.models import TelegramMessage
+from lib import config
+from lib.models import TelegramMessage
 
 logger = logging.getLogger(__name__)
 

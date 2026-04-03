@@ -44,10 +44,11 @@ RUN ln -sf /opt/python-bin/uvicorn /usr/local/bin/uvicorn \
     && ln -sf /opt/python-bin/aws /usr/local/bin/aws
 
 WORKDIR /app
-COPY pipelayer_agent/ pipelayer_agent/
+COPY main.py .
+COPY lib/ lib/
 
 ENV CLAUDE_CODE_USE_BEDROCK=1
 ENV WORKSPACE=/tmp/pipelayer
 
 EXPOSE 8080
-CMD ["uvicorn", "pipelayer_agent.main:app", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080"]

@@ -1,7 +1,9 @@
 # CDK
 cdk.out/
 
-# AgentCore local dev
+# AgentCore CLI
+agentcore/.cli/
+agentcore/.env.local
 .bedrock_agentcore/
 
 # Python
