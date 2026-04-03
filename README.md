@@ -117,6 +117,43 @@ WEBHOOK_URL=$(aws cloudformation describe-stacks \
 curl -s "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook?url=${WEBHOOK_URL}&secret_token=${TELEGRAM_WEBHOOK_SECRET}"
 ```
 
+## Operations
+
+### Stopping a Runtime Session
+
+After deploying code changes, existing AgentCore sessions keep running the old code until they terminate. To force a session to pick up new code immediately:
+
+```python
+import boto3
+
+session = boto3.Session(profile_name="demo", region_name="us-west-2")
+client = session.client("bedrock-agentcore")
+
+client.stop_runtime_session(
+    agentRuntimeArn="YOUR_RUNTIME_ARN",
+    runtimeSessionId="telegram-user-session-id-USER_ID",
+    qualifier="DEFAULT",
+)
+```
+
+Get the runtime ARN from the stack outputs:
+
+```bash
+aws cloudformation describe-stacks \
+  --stack-name pipelayer-agent-infra \
+  --query "Stacks[0].Outputs[?OutputKey=='AgentRuntimeArn'].OutputValue" \
+  --output text
+```
+
+The next message from that user will spin up a fresh microVM with the latest deployed code.
+
+### Gotchas
+
+- **Webhook secret must use allowed characters only.** Telegram's `secret_token` accepts `A-Za-z0-9_-` (1-256 chars). Special characters will cause `setWebhook` to fail.
+- **API Gateway header casing is unpredictable.** The Lambda does a case-insensitive lookup for `X-Telegram-Bot-Api-Secret-Token`. Don't assume lowercase.
+- **Queued messages flood after a fix.** If the webhook returns non-200 (e.g., 403 from a secret mismatch), Telegram retries with exponential backoff. When you fix the issue, all queued messages arrive at once. Stop the session after fixing to get a clean slate.
+- **Session lifecycle.** Sessions idle-terminate after 15 minutes (configurable). Max lifetime is 8 hours. Use `stop_runtime_session` to force immediate termination.
+
 ## Post-Deploy: GitHub Deploy Key
 
 The agent needs SSH access to push code changes:
