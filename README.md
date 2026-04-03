@@ -1,104 +1,162 @@
-# Pipelayer Calculator — How to Request Changes
+# Pipelayer Agent
 
-This guide walks you through getting set up to suggest changes to the Pipelayer Calculator app using Telegram. You don't need to know anything about coding — just tell the bot what you want changed in plain English and it'll handle the rest.
+A Telegram bot that lets pipelayers request changes to the [Pipelayer Calculator](https://github.com/singledigit/pipelayer) PWA using plain English. The bot uses Claude via Amazon Bedrock AgentCore to make code changes, validate them, deploy previews, and merge on approval.
+
+## Architecture
+
+```
+Telegram → API Gateway → Webhook Lambda → Worker Lambda → AgentCore Runtime (Docker)
+                                                                ↓
+                                                          Claude Agent SDK
+                                                                ↓
+                                                    Git clone → edit → validate → S3 preview
+```
+
+All infrastructure is defined in a single CDK stack — no separate CLI deploys.
+
+## Project Structure
+
+```
+.
+├── agent/                    # AgentCore container
+│   ├── Dockerfile
+│   ├── requirements.txt
+│   └── pipelayer_agent/
+├── functions/                # Lambda functions
+│   └── telegram_webhook.py
+├── app.py                    # CDK entry point
+├── pipelayer_stack.py        # CDK stack
+├── cdk.json
+└── requirements.txt          # CDK deps
+```
+
+## Prerequisites
+
+- Python 3.11+
+- [AWS CDK CLI](https://docs.aws.amazon.com/cdk/v2/guide/getting-started.html) (`npm install -g aws-cdk`)
+- Docker (for building the agent container)
+- AWS credentials configured (profile: `demo`)
+
+## Deploy
+
+```bash
+# Install CDK dependencies
+pip install -r requirements.txt
+
+# Bootstrap CDK (first time only)
+cdk bootstrap --profile demo
+
+# Deploy everything
+cdk deploy \
+  --profile demo \
+  --parameters TelegramBotToken=YOUR_BOT_TOKEN \
+  --parameters AuthorizedUserIds=123456789 \
+  --parameters DevBucketName=pipelayer-dev-preview
+```
+
+This single command creates: S3 bucket, Secrets Manager secret, ECR repo, Docker image build + push, AgentCore Runtime, Lambda functions, and API Gateway.
+
+After deploy, register the Telegram webhook:
+
+```bash
+# Grab the webhook URL from stack outputs
+WEBHOOK_URL=$(aws cloudformation describe-stacks \
+  --stack-name pipelayer-agent-infra \
+  --profile demo --region us-west-2 \
+  --query "Stacks[0].Outputs[?OutputKey=='WebhookUrl'].OutputValue" \
+  --output text)
+
+# Register with Telegram
+curl -s "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook?url=${WEBHOOK_URL}"
+```
+
+## Post-Deploy: GitHub Deploy Key
+
+The agent needs SSH access to push code. After the first deploy:
+
+```bash
+aws secretsmanager put-secret-value \
+  --secret-id pipelayer/github-deploy-key \
+  --secret-string '{"private_key": "<contents of your deploy key>"}' \
+  --profile demo --region us-west-2
+```
+
+## Local Development
+
+The agent can be run locally using the AgentCore CLI:
+
+```bash
+cd agent
+pip install -r requirements.txt
+agentcore dev
+```
+
+## Tear Down
+
+```bash
+cdk destroy --profile demo
+```
 
 ---
 
-## Step 1: Install Telegram
+## Using the Bot (for Pipelayers)
 
-If you don't already have Telegram:
+This section is for the people actually using the bot — you don't need to know anything about coding.
 
-- **iPhone**: Open the App Store, search "Telegram", tap Get
-- **Android**: Open the Play Store, search "Telegram", tap Install
-- **Computer**: Go to https://telegram.org and download it
+### Install Telegram
 
-Create an account using your phone number. Follow the on-screen steps.
+- **iPhone**: App Store → search "Telegram" → Get
+- **Android**: Play Store → search "Telegram" → Install
+- **Computer**: https://telegram.org
 
----
+Create an account with your phone number.
 
-## Step 2: Get Your Telegram User ID
-
-The bot needs to know who you are so only authorized people can make changes.
+### Get Your Telegram User ID
 
 1. Open Telegram
-2. In the search bar at the top, type **@userinfobot**
-3. Tap on the result that says "UserInfoBot"
-4. Tap **Start** at the bottom
-5. The bot will reply with your info. Look for the number next to **Id** — that's your User ID
-6. **Send that number to Eric** — he needs to add you to the approved list before the bot will respond to you
+2. Search for **@userinfobot**
+3. Tap **Start**
+4. The bot replies with your info — the number next to **Id** is your User ID
+5. Send that number to Eric so he can add you to the approved list
 
----
+### Find the Bot
 
-## Step 3: Find the Pipelayer Bot
+1. Search for **@pipe_layer_bot** in Telegram (or go to https://t.me/pipe_layer_bot)
+2. Tap **Start**
 
-Once Eric confirms you're added:
+### Tell the Bot What You Want
 
-1. Open Telegram
-2. In the search bar at the top, type **@pipe_layer_bot**
-3. Tap on it (or go directly to https://t.me/pipe_layer_bot)
-4. Tap **Start** at the bottom
+Type what you want changed in plain English. Be specific.
 
-You're connected. The bot is ready to take your requests.
-
----
-
-## Step 4: Tell the Bot What You Want
-
-Just type what you want changed in plain English. Be as specific as you can. Here are some examples:
-
-**Good requests:**
+Good examples:
 - "The rolling offset calculator should show the result in feet and inches, not just decimal feet"
 - "Add a button to clear all the fields on the trench calculator"
 - "The text on the slope calculator is too small to read in the sun, make it bigger"
-- "When I enter a pipe OD of 8 inches on the trench calculator, it should convert that to feet automatically"
 - "The Manning calculator should default to PVC since that's what we use most"
-- "Add a note on the thermal expansion screen explaining what the coefficient means"
 
-**Less helpful requests (but still okay — the bot will ask you to clarify):**
-- "Fix the calculator" (which one? what's wrong?)
-- "Make it better" (what specifically?)
-- "It's broken" (what happened? what did you enter?)
+Less helpful (but the bot will ask you to clarify):
+- "Fix the calculator" — which one? what's wrong?
+- "Make it better" — what specifically?
 
-The more detail you give, the better the result.
+### Review and Approve
 
----
+1. The bot replies **"⏳ Working on your request…"**
+2. After a minute or two, it sends a **preview link**
+3. Try it out in your browser
 
-## Step 5: Review the Changes
+Then:
+- **Looks good?** Reply "ship it" or "approve" — changes go live
+- **Not quite right?** Tell the bot what to fix — it'll send a new preview
+- **Totally wrong?** Say "never mind" or "cancel" — nothing gets saved
 
-After you send a request, here's what happens:
+### Tips
 
-1. The bot replies **"⏳ Working on your request…"** — this means it's making the changes
-2. It takes a minute or two (sometimes longer for big changes)
-3. The bot sends you a **preview link** — tap it to see the updated app
-4. Try it out. Does it look right? Does it work the way you wanted?
+- Be specific about which calculator (Rolling Offset, Fitting Takeout, Slope & Grade, Manning, Hazen-Williams, Pipe Volume, NPS Lookup, Trench & Bedding, Thermal Expansion)
+- Describe what you see vs what you expect
+- One change at a time works best
+- You can't break anything — the bot tests everything before showing it to you
+- Refresh the preview link if it looks stale
 
----
+### Need Help?
 
-## Step 6: Approve or Ask for More Changes
-
-**If it looks good:**
-- Reply with something like **"looks good, push it"** or **"ship it"** or **"approve"**
-- The bot will save the changes permanently
-
-**If it's not quite right:**
-- Just tell the bot what needs to change: "Almost, but make the font even bigger" or "The button should be blue, not green"
-- It'll make another round of changes and send you a new preview
-
-**If it's totally wrong:**
-- Just say "never mind" or "cancel" and nothing gets saved
-
----
-
-## Tips
-
-- **Be specific about which calculator** you're talking about (Rolling Offset, Fitting Takeout, Slope & Grade, Manning, Hazen-Williams, Pipe Volume, NPS Lookup, Trench & Bedding, Thermal Expansion)
-- **Describe what you see vs what you expect** — "When I enter 3.5 for the roll, the result shows 4.95 but it should be 4.94" is really helpful
-- **One change at a time** works best — don't ask for 5 things in one message
-- **You can't break anything** — the bot tests all changes before showing them to you, and nothing goes live until you approve it
-- **The preview link** always shows the latest version of your changes — refresh the page if it looks stale
-
----
-
-## Need Help?
-
-If the bot isn't responding, isn't doing what you asked, or something seems off — text Eric. He can see what the bot is doing and fix any issues on the backend.
+If the bot isn't responding or something seems off — text Eric.

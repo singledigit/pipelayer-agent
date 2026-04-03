@@ -49,12 +49,15 @@ def worker_handler(event, context):
     via the Bot API. We don't need the response.
     """
     update_id = event.get("update_id")
-    logger.info("Worker firing AgentCore for update_id=%s", update_id)
+    user_id = str(event.get("message", {}).get("from", {}).get("id", "unknown"))
+    session_id = f"telegram-user-session-id-{user_id}"
+    logger.info("Worker firing AgentCore for update_id=%s session=%s", update_id, session_id)
 
     client = boto3.client("bedrock-agentcore", region_name=REGION)
     try:
         client.invoke_agent_runtime(
             agentRuntimeArn=AGENT_RUNTIME_ARN,
+            runtimeSessionId=session_id,
             contentType="application/json",
             accept="application/json",
             payload=json.dumps(event).encode("utf-8"),

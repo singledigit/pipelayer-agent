@@ -1,8 +1,13 @@
-# Agent build artifacts
-infra/.aws-sam/
+# CDK
+cdk.out/
+
+# AgentCore local dev
 .bedrock_agentcore/
+
+# Python
 __pycache__/
 *.pyc
+.venv/
 
 # Environment
 .env
@@ -11,3 +16,5 @@ __pycache__/
 
 # OS
 .DS_Store
+
+creds.txt

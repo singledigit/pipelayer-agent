@@ -9,7 +9,7 @@ agents:
     runtime_type: null
     platform: linux/amd64
     container_runtime: finch
-    source_path: .
+    source_path: agent
     aws:
       execution_role: arn:aws:iam::088483494489:role/AmazonBedrockAgentCoreSDKRuntime-us-west-2-a4cd3882cd
       execution_role_auto_create: false
