@@ -7,8 +7,8 @@ A Telegram bot that lets pipelayers request changes to the [Pipelayer Calculator
 ```mermaid
 graph TD
     TG[Telegram] --> APIGW[API Gateway]
-    APIGW --> LB[Lambda]
-    LB --> AC[AgentCore Runtime]
+    APIGW --> WH[Lambda]
+    WH --> AC[AgentCore Runtime]
     AC --> Bedrock[Amazon Bedrock]
     AC --> SM[Secrets Manager]
     AC --> GH[GitHub]
@@ -16,7 +16,7 @@ graph TD
     AC --> TG
 ```
 
-Everything is defined in a single CDK stack — one `cdk deploy` creates all infrastructure including the AgentCore Runtime, Lambda functions, API Gateway, S3 bucket, CloudFront distribution, and Secrets Manager secret.
+Everything is defined in a single CDK stack — one `cdk deploy` creates all infrastructure including the AgentCore Runtime, Lambda function, API Gateway, S3 bucket, CloudFront distribution, and Secrets Manager secret.
 
 ## Request Flow
 
@@ -126,7 +126,7 @@ After deploying code changes, existing AgentCore sessions keep running the old c
 ```python
 import boto3
 
-session = boto3.Session(profile_name="demo", region_name="us-west-2")
+session = boto3.Session(region_name="us-west-2")
 client = session.client("bedrock-agentcore")
 
 client.stop_runtime_session(
